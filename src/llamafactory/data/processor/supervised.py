@@ -28,6 +28,12 @@ if TYPE_CHECKING:
 logger = logging.get_logger(__name__)
 
 MAX_SU_SEQ_IDX = 2**32  # maximum sub-sequence index
+QWEN_RENDERED_IMAGE_BLOCK = "<|vision_start|><|image_pad|><|vision_end|>"
+QWEN_VISION_START = "<|vision_start|>"
+QWEN_IMAGE_PAD = "<|image_pad|>"
+QWEN_VISION_END = "<|vision_end|>"
+QWEN_ASSISTANT_NOTHINK_PREFIX = "<|im_start|>assistant\n<think>\n\n</think>\n\n"
+QWEN_ASSISTANT_PREFIX = "<|im_start|>assistant\n"
 
 
 @dataclass
@@ -49,6 +55,85 @@ class PackingParams:
 
 @dataclass
 class SupervisedDatasetProcessor(DatasetProcessor):
+    def _get_rendered_qwen_image_token_counts(self, images: list["ImageInput"]) -> list[int]:
+        if len(images) == 0:
+            return []
+
+        image_processor = getattr(self.processor, "image_processor")
+        merge_length = int(getattr(image_processor, "merge_size")) ** 2
+        mm_inputs = self.template.mm_plugin._get_mm_token_metadata(images, [], [], self.processor)
+        if mm_inputs is None:
+            mm_inputs = self.template.mm_plugin._get_mm_inputs(images, [], [], self.processor)
+
+        image_grid_thw = mm_inputs.get("image_grid_thw")
+        if image_grid_thw is None or len(image_grid_thw) != len(images):
+            raise ValueError(
+                f"Failed to compute image_grid_thw for rendered SFT: got "
+                f"{0 if image_grid_thw is None else len(image_grid_thw)}, expected {len(images)}."
+            )
+
+        return [int(grid.prod().item()) // merge_length for grid in image_grid_thw]
+
+    def _expand_rendered_qwen_vision_tokens(self, text: str, image_token_counts: list[int]) -> str:
+        expected_images = text.count(QWEN_RENDERED_IMAGE_BLOCK)
+        if expected_images > len(image_token_counts):
+            raise ValueError(
+                f"Rendered SFT image count mismatch: text has {expected_images} image blocks, "
+                f"got {len(image_token_counts)} image token counts."
+            )
+
+        for image_token_count in image_token_counts[:expected_images]:
+            replacement = QWEN_VISION_START + QWEN_IMAGE_PAD * image_token_count + QWEN_VISION_END
+            text = text.replace(QWEN_RENDERED_IMAGE_BLOCK, replacement, 1)
+
+        return text
+
+    def _get_rendered_qwen_prompt_text(self, full_text: str) -> str:
+        assistant_pos = full_text.rfind(QWEN_ASSISTANT_NOTHINK_PREFIX)
+        if assistant_pos >= 0:
+            return full_text[: assistant_pos + len(QWEN_ASSISTANT_NOTHINK_PREFIX)]
+
+        assistant_pos = full_text.rfind(QWEN_ASSISTANT_PREFIX)
+        if assistant_pos >= 0:
+            return full_text[: assistant_pos + len(QWEN_ASSISTANT_PREFIX)]
+
+        raise ValueError("Could not locate assistant prefix in rendered SFT text.")
+
+    def _preprocess_rendered_sft_dataset(self, examples: dict[str, list[Any]]) -> dict[str, list[Any]]:
+        model_inputs = defaultdict(list)
+        for i in range(len(examples["_full_text"])):
+            images = examples["_images"][i] or []
+            raw_full_text = str(examples["_full_text"][i])
+            image_token_counts = self._get_rendered_qwen_image_token_counts(images)
+            if raw_full_text.count(QWEN_RENDERED_IMAGE_BLOCK) != len(images):
+                raise ValueError(
+                    f"Rendered SFT image count mismatch: text has "
+                    f"{raw_full_text.count(QWEN_RENDERED_IMAGE_BLOCK)} image blocks, got {len(images)} images."
+                )
+
+            raw_prompt_text = self._get_rendered_qwen_prompt_text(raw_full_text)
+            full_text = self._expand_rendered_qwen_vision_tokens(raw_full_text, image_token_counts)
+            prompt_text = self._expand_rendered_qwen_vision_tokens(raw_prompt_text, image_token_counts)
+            input_ids = self.tokenizer.encode(full_text, add_special_tokens=False)
+            prompt_len = len(self.tokenizer.encode(prompt_text, add_special_tokens=False))
+            labels = input_ids[:]
+            labels[:prompt_len] = [IGNORE_INDEX] * min(prompt_len, len(labels))
+
+            if len(input_ids) > self.data_args.cutoff_len:
+                input_ids = input_ids[: self.data_args.cutoff_len]
+                labels = labels[: self.data_args.cutoff_len]
+
+            logits_to_keep = max(1, len(input_ids) - min(prompt_len, len(input_ids)) + 1)
+            model_inputs["input_ids"].append(input_ids)
+            model_inputs["attention_mask"].append([1] * len(input_ids))
+            model_inputs["labels"].append(labels)
+            model_inputs["logits_to_keep"].append(logits_to_keep)
+            model_inputs["images"].append(images)
+            model_inputs["videos"].append(None)
+            model_inputs["audios"].append(None)
+
+        return model_inputs
+
     def _encode_data_example(
         self,
         prompt: list[dict[str, str]],
@@ -106,6 +191,9 @@ class SupervisedDatasetProcessor(DatasetProcessor):
         return input_ids, labels
 
     def preprocess_dataset(self, examples: dict[str, list[Any]]) -> dict[str, list[Any]]:
+        if "_full_text" in examples and "_prompt_len" in examples:
+            return self._preprocess_rendered_sft_dataset(examples)
+
         # build inputs with format `<bos> X Y <eos>` and labels with format `<ignore> ... <ignore> Y <eos>`
         # for multiturn examples, we only mask the prompt part in each prompt-response pair.
         model_inputs = defaultdict(list)

@@ -30,7 +30,7 @@ class DatasetAttr:
     # basic configs
     load_from: Literal["hf_hub", "ms_hub", "om_hub", "script", "file"]
     dataset_name: str
-    formatting: Literal["alpaca", "sharegpt", "openai"] = "alpaca"
+    formatting: Literal["alpaca", "sharegpt", "openai", "rendered_sft"] = "alpaca"
     ranking: bool = False
     # extra configs
     subset: str | None = None
@@ -54,6 +54,9 @@ class DatasetAttr:
     history: str | None = None
     # sharegpt columns
     messages: str | None = "conversations"
+    # rendered_sft columns
+    full_text: str | None = "full_text"
+    prompt_len: str | None = "prompt_len"
     # sharegpt tags
     role_tag: str | None = "from"
     content_tag: str | None = "value"
@@ -79,6 +82,7 @@ class DatasetAttr:
 
         if "columns" in attr:
             column_names = ["prompt", "query", "response", "history", "messages", "system", "tools"]
+            column_names += ["full_text", "prompt_len"]
             column_names += ["images", "videos", "audios", "chosen", "rejected", "kto_tag"]
             for column_name in column_names:
                 self.set_attr(column_name, attr["columns"])

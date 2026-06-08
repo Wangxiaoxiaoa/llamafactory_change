@@ -325,10 +325,15 @@ class MultiModalDataCollatorForSeq2Seq(DataCollatorForSeq2Seq):
         batch_images, batch_videos, batch_audios = [], [], []
         batch_imglens, batch_vidlens, batch_audlens, batch_input_ids = [], [], [], []
         packing_params_list: list[dict[str, Any] | None] = []
+        logits_to_keep_list: list[int] = []
         for feature in features:
             images = feature.pop("images", None) or []
             videos = feature.pop("videos", None) or []
             audios = feature.pop("audios", None) or []
+            logits_to_keep = feature.pop("logits_to_keep", None)
+            if logits_to_keep is not None:
+                logits_to_keep_list.append(int(logits_to_keep))
+
             batch_images.extend(images)
             batch_videos.extend(videos)
             batch_audios.extend(audios)
@@ -414,6 +419,16 @@ class MultiModalDataCollatorForSeq2Seq(DataCollatorForSeq2Seq):
             mm_inputs["mm_token_type_ids"] = torch.tensor(padded, dtype=torch.long)
 
         features: dict[str, torch.Tensor] = super().__call__(features)
+        if logits_to_keep_list:
+            if len(logits_to_keep_list) != features["input_ids"].size(0):
+                raise ValueError("All rendered SFT samples in a batch must provide `logits_to_keep`.")
+
+            logits_to_keep = max(logits_to_keep_list)
+            if features["input_ids"].size(0) > 1 and len(set(len(input_ids) for input_ids in batch_input_ids)) != 1:
+                raise ValueError("Rendered SFT suffix logits require batch size 1 or equal sequence lengths.")
+
+            features["logits_to_keep"] = logits_to_keep
+            features["labels"] = features["labels"][:, -logits_to_keep:]
 
         bsz, seq_len = features["input_ids"].shape[:2]
         model_type = getattr(self.model.config, "model_type", None) if self.model is not None else None

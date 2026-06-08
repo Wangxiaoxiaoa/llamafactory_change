@@ -181,3 +181,11 @@ wandb/
 swanlog/
 generated_predictions.jsonl
 predictions_score.json
+
+# Extra ignores for safety
+envs/
+checkpoints/
+*.pt
+*.safetensors
+*.bin
+

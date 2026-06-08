@@ -1,0 +1,64 @@
+### model
+model_name_or_path: /mnt/data0/xiao/evocua-6-1/stage1/evocua—no-thinking-init
+trust_remote_code: true
+flash_attn: sdpa
+image_max_pixels: 13107200
+image_min_pixels: 3136
+
+### method
+stage: sft
+do_train: true
+finetuning_type: lora
+lora_rank: 512
+lora_alpha: 1024
+lora_dropout: 0.05
+lora_target: q_proj,k_proj,v_proj,o_proj,gate_proj,up_proj,down_proj
+
+### dataset
+dataset_dir: /mnt/data1/datas/rl_train_datas-sft-preprocessed
+media_dir: /mnt/data1/datas/rl_train_datas-sft-preprocessed
+dataset: gui_rendered_sft_9b_train_random_eval1000
+eval_dataset: gui_rendered_sft_9b_eval_random1000
+template: qwen3_vl_nothink
+enable_thinking: false
+cutoff_len: 65536
+val_size: 0
+preprocessing_num_workers: 16
+preprocessing_batch_size: 256
+dataloader_num_workers: 2
+dataloader_prefetch_factor: 2
+dataloader_persistent_workers: true
+data_shared_file_system: false
+overwrite_cache: false
+tokenized_path: /mnt/data0/xiao/evocua-6-1/stage1/tokenized_evocua_no_thinking_init_len65536_nothink_randeval1000_seed20260523_v1
+
+### output
+output_dir: /mnt/data0/xiao/evocua-6-1/stage1/evocua-no-thinking-init-lora-sft-6gpu-rank512-len65536-randeval1000-bsz2
+logging_steps: 5
+save_steps: 500
+plot_loss: true
+overwrite_output_dir: false
+save_only_model: false
+report_to:
+  - tensorboard
+  - wandb
+run_name: evocua-8b-no-thinking-init-lora-sft-6gpu-rank512-len65536-randeval1000-bsz2
+
+### train
+per_device_train_batch_size: 2
+gradient_accumulation_steps: 6
+learning_rate: 5.0e-5
+num_train_epochs: 1.0
+lr_scheduler_type: linear
+warmup_steps: 0
+bf16: true
+gradient_checkpointing: true
+ddp_timeout: 180000000
+remove_unused_columns: false
+resume_from_checkpoint: null
+
+### eval
+do_eval: true
+per_device_eval_batch_size: 1
+eval_strategy: steps
+eval_steps: 500

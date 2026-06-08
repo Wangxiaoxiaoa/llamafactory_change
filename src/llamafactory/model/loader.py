@@ -25,7 +25,13 @@ from transformers import (
     AutoProcessor,
     AutoTokenizer,
 )
-from trl import AutoModelForCausalLMWithValueHead
+try:
+    from trl import AutoModelForCausalLMWithValueHead
+except ImportError:
+    class AutoModelForCausalLMWithValueHead:  # type: ignore[no-redef]
+        @classmethod
+        def from_pretrained(cls, *args: Any, **kwargs: Any) -> Any:
+            raise ImportError("AutoModelForCausalLMWithValueHead is required for value-head training.")
 
 from ..extras import logging
 from ..extras.misc import count_parameters, skip_check_imports, try_download_model_from_other_hub

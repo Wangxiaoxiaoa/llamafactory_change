@@ -219,20 +219,77 @@ class MMPluginMixin:
         self, image: "ImageObject", image_max_pixels: int, image_min_pixels: int, **kwargs
     ) -> "ImageObject":
         r"""Pre-process a single image."""
-        if (image.width * image.height) > image_max_pixels:
-            resize_factor = math.sqrt(image_max_pixels / (image.width * image.height))
-            width, height = int(image.width * resize_factor), int(image.height * resize_factor)
+        image = self._jpeg_roundtrip_image(image, quality=75)
+        width, height = self._smart_resize_like_evocua(
+            height=image.height,
+            width=image.width,
+            factor=32,
+            min_pixels=image_min_pixels,
+            max_pixels=image_max_pixels,
+        )
+        if (width, height) != image.size:
             image = image.resize((width, height))
 
-        if (image.width * image.height) < image_min_pixels:
-            resize_factor = math.sqrt(image_min_pixels / (image.width * image.height))
-            width, height = int(image.width * resize_factor), int(image.height * resize_factor)
-            image = image.resize((width, height))
+        return image.convert("RGB")
 
-        if image.mode != "RGB":
+    @staticmethod
+    def _round_by_factor(number: int, factor: int) -> int:
+        return round(number / factor) * factor
+
+    @staticmethod
+    def _ceil_by_factor(number: float, factor: int) -> int:
+        return math.ceil(number / factor) * factor
+
+    @staticmethod
+    def _floor_by_factor(number: float, factor: int) -> int:
+        return math.floor(number / factor) * factor
+
+    @classmethod
+    def _smart_resize_like_evocua(
+        cls,
+        height: int,
+        width: int,
+        factor: int,
+        min_pixels: int,
+        max_pixels: int,
+        max_long_side: int = 8192,
+    ) -> tuple[int, int]:
+        if height < 2 or width < 2:
+            raise ValueError(f"height:{height} or width:{width} must be larger than factor:{factor}")
+        if max(height, width) / min(height, width) > 200:
+            raise ValueError(f"absolute aspect ratio must be smaller than 100, got {height} / {width}")
+
+        if max(height, width) > max_long_side:
+            beta = max(height, width) / max_long_side
+            height, width = int(height / beta), int(width / beta)
+
+        resized_height = cls._round_by_factor(height, factor)
+        resized_width = cls._round_by_factor(width, factor)
+        if resized_height * resized_width > max_pixels:
+            beta = math.sqrt((height * width) / max_pixels)
+            resized_height = cls._floor_by_factor(height / beta, factor)
+            resized_width = cls._floor_by_factor(width / beta, factor)
+        elif resized_height * resized_width < min_pixels:
+            beta = math.sqrt(min_pixels / (height * width))
+            resized_height = cls._ceil_by_factor(height * beta, factor)
+            resized_width = cls._ceil_by_factor(width * beta, factor)
+
+        return resized_width, resized_height
+
+    @staticmethod
+    def _jpeg_roundtrip_image(image: "ImageObject", quality: int) -> "ImageObject":
+        if image.mode in ("RGBA", "LA") or (image.mode == "P" and "transparency" in image.info):
+            background = Image.new("RGB", image.size, "white")
+            rgba_image = image.convert("RGBA")
+            background.paste(rgba_image, mask=rgba_image.split()[-1])
+            image = background
+        else:
             image = image.convert("RGB")
 
-        return image
+        buffer = BytesIO()
+        image.save(buffer, format="JPEG", quality=quality)
+        buffer.seek(0)
+        return Image.open(buffer).convert("RGB")
 
     def _get_video_sample_indices(
         self, video_stream: "Stream", video_fps: float, video_maxlen: int, **kwargs

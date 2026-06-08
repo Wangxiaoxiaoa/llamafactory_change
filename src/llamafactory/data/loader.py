@@ -328,7 +328,10 @@ def get_dataset(
         dataset_dict = DatasetDict({**train_dict, **eval_dict})
 
         if data_args.tokenized_path is not None:  # save tokenized dataset to disk
-            if training_args.should_save:
+            should_save_tokenized = training_args.should_save or (
+                not data_args.data_shared_file_system and training_args.local_process_index == 0
+            )
+            if should_save_tokenized:
                 dataset_dict.save_to_disk(data_args.tokenized_path)
                 logger.info_rank0(f"Tokenized dataset is saved at {data_args.tokenized_path}.")
                 logger.info_rank0(f"Please launch the training with `tokenized_path: {data_args.tokenized_path}`.")

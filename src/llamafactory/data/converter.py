@@ -367,10 +367,29 @@ class OpenAIDatasetConverter(DatasetConverter):
         return output
 
 
+@dataclass
+class RenderedSftDatasetConverter(DatasetConverter):
+    r"""Use already rendered chat text and prompt length without re-applying a template."""
+
+    def __call__(self, example: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(example[self.dataset_attr.full_text], str):
+            raise ValueError("Rendered SFT examples require a string `full_text` column.")
+
+        images = self._find_medias(example[self.dataset_attr.images]) if self.dataset_attr.images else None
+        return {
+            "_full_text": example[self.dataset_attr.full_text],
+            "_prompt_len": int(example[self.dataset_attr.prompt_len]),
+            "_images": images,
+            "_videos": None,
+            "_audios": None,
+        }
+
+
 DATASET_CONVERTERS = {
     "alpaca": AlpacaDatasetConverter,
     "sharegpt": SharegptDatasetConverter,
     "openai": OpenAIDatasetConverter,
+    "rendered_sft": RenderedSftDatasetConverter,
 }
 
 

@@ -1,0 +1,11 @@
+### model
+model_name_or_path: /mnt/data1/models/Qwen3.5-4B
+adapter_name_or_path: /mnt/data1/outputs/qwen3.5-4B-gui-lora-sft-llamafactory-1node-8gpu-sdpa-full-len49152-all-eval1000
+template: qwen3_vl_nothink
+trust_remote_code: true
+
+### export
+export_dir: /mnt/data1/outputs/models/qwen3.5-4B-gui-sft-merged
+export_size: 5
+export_device: cpu
+export_legacy_format: false
